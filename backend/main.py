@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 
 from app.agents.chat_agent import run_chat_agent
 from app.api.risk_ranking import router as risk_ranking_router
+from app.api.sim import router as sim_router
 from app.schemas import (
     ChatRequest,
     ChatResponse,
@@ -36,6 +37,7 @@ app.add_middleware(
 )
 
 app.include_router(risk_ranking_router)
+app.include_router(sim_router)
 
 
 @app.get("/")
@@ -60,8 +62,16 @@ def chat(request: ChatRequest) -> ChatResponse:
 @app.post("/api/risk-assistant", response_model=RiskAssistantResponse)
 def risk_assistant(request: RiskAssistantRequest) -> RiskAssistantResponse:
     try:
-        answer = answer_risk_assistant(request.question, request.context)
+        question = normalize_risk_assistant_question(request)
+        answer = answer_risk_assistant(
+            question,
+            request.context,
+            selected_text=request.selected_text,
+            user_question=request.user_question,
+        )
         return RiskAssistantResponse(answer=answer)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Risk assistant failed: {exc}") from exc
 
@@ -69,8 +79,15 @@ def risk_assistant(request: RiskAssistantRequest) -> RiskAssistantResponse:
 @app.post("/api/risk-assistant/stream")
 async def risk_assistant_stream(request: RiskAssistantRequest) -> StreamingResponse:
     try:
+        question = normalize_risk_assistant_question(request)
+
         async def event_stream():
-            async for chunk in stream_risk_assistant_answer(request.question, request.context):
+            async for chunk in stream_risk_assistant_answer(
+                question,
+                request.context,
+                selected_text=request.selected_text,
+                user_question=request.user_question,
+            ):
                 yield f"data: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
             yield "event: done\ndata: {}\n\n"
 
@@ -83,8 +100,19 @@ async def risk_assistant_stream(request: RiskAssistantRequest) -> StreamingRespo
                 "X-Accel-Buffering": "no",
             },
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Risk assistant failed: {exc}") from exc
+
+
+def normalize_risk_assistant_question(request: RiskAssistantRequest) -> str:
+    question = (request.user_question or request.question or "").strip()
+    if not question and request.selected_text:
+        return "请解释这段内容"
+    if not question:
+        raise HTTPException(status_code=422, detail="question or user_question is required")
+    return question
 
 
 @app.post("/analyze", response_model=ChatResponse)

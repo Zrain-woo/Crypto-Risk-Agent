@@ -85,7 +85,21 @@ export default function CoinDetailPage({ returnTo = "", symbol }: { returnTo?: s
         )}
 
         {item && !loading && (
-          <article className="space-y-5">
+          <article
+            className="space-y-5"
+            data-ai-context={JSON.stringify({
+              type: "coin",
+              page_type: "coin_detail",
+              coin: item.symbol,
+              title: item.name || item.symbol,
+              news_title: item.top_news_title,
+              risk_level: item.risk_level,
+              risk_score: item.final_score,
+              risk_type: item.main_risk_type,
+              summary: item.summary,
+              related_news_count: item.news_count,
+            })}
+          >
             <section className="risk-card rounded-lg p-5 sm:p-7">
               <div className="flex flex-wrap items-start justify-between gap-5">
                 <div className="min-w-0 flex-1">
@@ -124,6 +138,16 @@ export default function CoinDetailPage({ returnTo = "", symbol }: { returnTo?: s
                     <Link
                       key={news.news_id}
                       href={`/news/${encodeURIComponent(news.news_id)}?fromCoin=${encodeURIComponent(item.symbol)}&returnTo=${encodeURIComponent(`/coins/${encodeURIComponent(item.symbol)}?returnTo=${encodeURIComponent(backHref)}`)}`}
+                      data-ai-context={JSON.stringify({
+                        type: "news",
+                        page_type: "coin_related_news",
+                        coin: item.symbol,
+                        news_title: news.title,
+                        risk_level: news.risk_level,
+                        risk_score: news.risk_score,
+                        risk_type: news.risk_type,
+                        published_at: news.published_at,
+                      })}
                       className="min-w-[280px] max-w-[340px] rounded-lg border border-blue-100 bg-white p-4 shadow-sm transition-colors duration-200 hover:border-blue-300 hover:bg-blue-50"
                     >
                       <div className="flex items-center justify-between gap-3">

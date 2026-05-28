@@ -2,6 +2,7 @@
 
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import SimTradingPanel from "@/components/sim-trading-panel";
 import { AgentProgress, LoadingDots } from "@/components/ui/loading-states";
 import {
   clearApiCache,
@@ -23,10 +24,9 @@ import {
   ScoreBreakdown,
   sendChatMessage,
   startNewsUpdateJob,
-  streamRiskAssistant,
 } from "@/lib/api";
 
-type ActiveView = "home" | "chat" | "news" | "coin" | "reports" | "settings";
+type ActiveView = "home" | "chat" | "news" | "coin" | "sim" | "reports" | "settings";
 type ChatRole = "user" | "assistant";
 
 type ChatMessage = {
@@ -177,6 +177,7 @@ const viewRoutes: Record<ActiveView, string> = {
   chat: "/analysize",
   news: "/news",
   coin: "/coins",
+  sim: "/sim",
   reports: "/reports",
   settings: "/settings",
 };
@@ -272,7 +273,6 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
 
   const [message, setMessage] = useState(examplePrompts[0]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => readStoredChatMessages());
-  const [latestReport, setLatestReport] = useState<RiskReport | null>(null);
   const [analysisRecords, setAnalysisRecords] = useState<AnalysisRecord[]>(() => readStoredAnalysisRecords());
   const [selectedRecordId, setSelectedRecordId] = useState(() => readStoredSelectedRecordId());
   const [reportSidebarCollapsed, setReportSidebarCollapsed] = useState(false);
@@ -328,54 +328,6 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
   useEffect(() => {
     window.localStorage.setItem(chatMessagesStorageKey, JSON.stringify(chatMessages));
   }, [chatMessages]);
-
-  useEffect(() => {
-    let ignore = false;
-
-    async function resumeNewsUpdateJob() {
-      const storedJobId = readStoredNewsUpdateJobId();
-      let job: NewsUpdateJob | null = null;
-
-      if (storedJobId) {
-        try {
-          job = await fetchNewsUpdateJob(storedJobId);
-        } catch {
-          job = null;
-        }
-      }
-
-      if (!job || !isActiveNewsUpdateJob(job)) {
-        try {
-          job = await fetchCurrentNewsUpdateJob();
-        } catch {
-          job = null;
-        }
-      }
-
-      if (ignore || !job) return;
-      if (isActiveNewsUpdateJob(job)) {
-        void pollNewsUpdateJob(job).catch((error) => {
-          console.error(error);
-          if (!ignore) {
-            setNewsUpdateError(error instanceof Error ? `更新失败：${error.message}` : "更新任务恢复失败。");
-            setNewsUpdateLoading(false);
-          }
-        });
-        return;
-      }
-
-      setNewsUpdateJob(job);
-      if (job.status === "success" && job.result) setNewsUpdateResult(job.result);
-      clearStoredNewsUpdateJobId();
-    }
-
-    void resumeNewsUpdateJob();
-
-    return () => {
-      ignore = true;
-      updatePollGenerationRef.current += 1;
-    };
-  }, []);
 
   const displayNews = newsRanking;
   const displayCoins = coinRanking;
@@ -470,6 +422,54 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
     await refreshRankingsAfterUpdate();
   }
 
+  useEffect(() => {
+    let ignore = false;
+
+    async function resumeNewsUpdateJob() {
+      const storedJobId = readStoredNewsUpdateJobId();
+      let job: NewsUpdateJob | null = null;
+
+      if (storedJobId) {
+        try {
+          job = await fetchNewsUpdateJob(storedJobId);
+        } catch {
+          job = null;
+        }
+      }
+
+      if (!job || !isActiveNewsUpdateJob(job)) {
+        try {
+          job = await fetchCurrentNewsUpdateJob();
+        } catch {
+          job = null;
+        }
+      }
+
+      if (ignore || !job) return;
+      if (isActiveNewsUpdateJob(job)) {
+        void pollNewsUpdateJob(job).catch((error) => {
+          console.error(error);
+          if (!ignore) {
+            setNewsUpdateError(error instanceof Error ? `更新失败：${error.message}` : "更新任务恢复失败。");
+            setNewsUpdateLoading(false);
+          }
+        });
+        return;
+      }
+
+      setNewsUpdateJob(job);
+      if (job.status === "success" && job.result) setNewsUpdateResult(job.result);
+      clearStoredNewsUpdateJobId();
+    }
+
+    void resumeNewsUpdateJob();
+
+    return () => {
+      ignore = true;
+      updatePollGenerationRef.current += 1;
+    };
+  }, []);
+
   async function runAnalysis(input: string) {
     const trimmed = input.trim();
     if (!trimmed) return;
@@ -491,7 +491,6 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
         input: trimmed,
         report: response.data,
       };
-      setLatestReport(response.data);
       setAnalysisRecords((items) => {
         const nextRecords = [record, ...items];
         window.localStorage.setItem(analysisRecordsStorageKey, JSON.stringify(nextRecords));
@@ -554,7 +553,6 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
   function handleDeleteAllRecords() {
     setAnalysisRecords([]);
     setSelectedRecordId("");
-    setLatestReport(null);
     window.localStorage.removeItem(analysisRecordsStorageKey);
     window.localStorage.removeItem(selectedRecordStorageKey);
   }
@@ -572,7 +570,7 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
             <div className="min-w-0 space-y-5">
               {rankingError && <Notice tone="amber" text={rankingError} />}
 
-              {activeView !== "chat" && activeView !== "reports" && activeView !== "settings" && (
+              {activeView !== "chat" && activeView !== "sim" && activeView !== "reports" && activeView !== "settings" && (
                 <MetricGrid
                   activeView={activeView}
                   coinItems={displayCoins}
@@ -621,6 +619,9 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
                   onChangeRange={handleChangeRankingRange}
                 />
               )}
+              {activeView === "sim" && (
+                <SimTradingPanel embedded />
+              )}
               {activeView === "reports" && (
                 <ReportsView
                   collapsed={reportSidebarCollapsed}
@@ -647,14 +648,6 @@ export default function RiskDashboard({ initialView = "home" }: { initialView?: 
 
           </div>
 
-          <AssistantPanel
-            activeView={activeView}
-            chatLoading={chatLoading}
-            latestReport={latestReport}
-            topCoin={topCoin}
-            topNews={topNews}
-          />
-
           <footer className="px-4 pb-6 text-center text-xs text-slate-500 sm:px-6 2xl:px-8">
             粤ICP备2026061707号-1
           </footer>
@@ -677,6 +670,7 @@ function Sidebar({
   const navItems: NavItem[] = [
     { key: "home", label: "首页总览", icon: <HomeIcon /> },
     { key: "chat", label: "事件风险分析", icon: <ChatIcon /> },
+    { key: "sim", label: "模拟交易盘", icon: <TradeIcon /> },
     { key: "reports", label: "分析报告", icon: <FileIcon /> },
     { key: "settings", label: "系统设置", icon: <GearIcon /> },
   ];
@@ -694,7 +688,7 @@ function Sidebar({
       </div>
 
       <nav className="flex-1 space-y-2 px-4 py-6">
-        {navItems.slice(0, 2).map((item) => (
+        {navItems.slice(0, 3).map((item) => (
           <SidebarButton
             key={item.key}
             active={activeView === item.key}
@@ -734,7 +728,7 @@ function Sidebar({
           )}
         </div>
 
-        {navItems.slice(2).map((item) => (
+        {navItems.slice(3).map((item) => (
           <SidebarButton
             key={item.key}
             active={activeView === item.key}
@@ -839,6 +833,7 @@ function MobileNav({
     ["chat", "对话"],
     ["news", "新闻榜"],
     ["coin", "币种榜"],
+    ["sim", "模拟盘"],
     ["reports", "报告"],
     ["settings", "设置"],
   ];
@@ -1839,311 +1834,6 @@ function UpdateProgressRow({ progress }: { progress: NewsUpdateProgress }) {
   );
 }
 
-function AssistantPanel({
-  activeView,
-  latestReport,
-  topCoin,
-  topNews,
-}: {
-  activeView: ActiveView;
-  chatLoading: boolean;
-  latestReport: RiskReport | null;
-  topCoin: CoinRankingItem;
-  topNews: NewsRankingItem;
-}) {
-  const topic = activeView === "coin" ? topCoin.symbol : topNews.coins[0] || topCoin.symbol;
-  const score = latestReport?.risk_score ?? (activeView === "coin" ? topCoin.final_score : topNews.risk_score);
-  const [question, setQuestion] = useState("");
-  const [assistantLoading, setAssistantLoading] = useState(false);
-  const [assistantError, setAssistantError] = useState("");
-  const [assistantOpen, setAssistantOpen] = useState(false);
-  const assistantEndRef = useRef<HTMLDivElement | null>(null);
-  const [assistantMessages, setAssistantMessages] = useState<ChatMessage[]>([
-    {
-      id: "assistant-welcome",
-      role: "assistant",
-      content: "可以问我金融市场、加密资产、DeFi 风险、交易所事件、项目基本面、宏观影响和当前页面里的风险线索。",
-    },
-  ]);
-
-  useEffect(() => {
-    assistantEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [assistantMessages, assistantLoading]);
-
-  const askAssistant = async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || assistantLoading) return;
-
-    const shouldUsePageContext = shouldAttachAssistantPageContext(trimmed, {
-      activeView,
-      latestReport,
-      topCoin,
-      topNews,
-    });
-    const context = shouldUsePageContext ? {
-      active_view: activeView,
-      topic,
-      risk_score: score,
-      latest_report: latestReport,
-      top_coin: topCoin,
-      top_news: topNews,
-    } : {
-      active_view: activeView,
-      page_context_available: true,
-      page_context_omitted: "用户问题未明确指向当前页面，避免用页面数据污染回答。",
-    };
-
-    setAssistantMessages((items) => [
-      ...items,
-      { id: `assistant-user-${Date.now()}`, role: "user", content: trimmed },
-    ]);
-    setQuestion("");
-    setAssistantError("");
-    setAssistantLoading(true);
-    const replyId = `assistant-reply-${Date.now()}`;
-    setAssistantMessages((items) => [
-      ...items,
-      { id: replyId, role: "assistant", content: "" },
-    ]);
-
-    try {
-      await streamRiskAssistant(trimmed, context, (chunk) => {
-        setAssistantMessages((items) =>
-          items.map((item) =>
-            item.id === replyId ? { ...item, content: item.content + chunk } : item
-          )
-        );
-      });
-    } catch (error) {
-      console.error(error);
-      setAssistantMessages((items) => items.filter((item) => item.id !== replyId));
-      setAssistantError("助手暂时无法回答，请稍后重试。");
-    } finally {
-      setAssistantLoading(false);
-    }
-  };
-
-  const handleAssistantSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    askAssistant(question);
-  };
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setAssistantOpen(true)}
-        className={`fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-2xl shadow-blue-200 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-700 ${
-          assistantOpen ? "pointer-events-none scale-95 opacity-0" : "opacity-100"
-        }`}
-        aria-label="打开 AI 风控助手"
-        aria-expanded={assistantOpen}
-      >
-        <BotIcon />
-      </button>
-
-      {assistantOpen && (
-        <button
-          type="button"
-          className="fixed inset-0 z-40 bg-slate-950/20 backdrop-blur-[1px] xl:hidden"
-          onClick={() => setAssistantOpen(false)}
-          aria-label="关闭 AI 风控助手遮罩"
-        />
-      )}
-
-      <aside
-        className={`fixed inset-y-0 right-0 z-50 w-full max-w-[420px] transform border-l border-blue-100 bg-white shadow-2xl shadow-slate-900/20 transition-transform duration-300 sm:right-4 sm:top-[108px] sm:bottom-6 sm:h-[calc(100vh-132px)] sm:rounded-lg sm:border ${
-          assistantOpen ? "translate-x-0" : "translate-x-full sm:translate-x-[calc(100%+2rem)]"
-        }`}
-        aria-hidden={!assistantOpen}
-      >
-      <section className="flex h-full flex-col">
-        <div className="flex items-center justify-between border-b border-blue-100 px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-              <BotIcon />
-            </div>
-            <div>
-              <p className="font-bold text-slate-950">AI风控助手</p>
-              <p className="text-xs text-slate-500">金融与加密风险问答</p>
-            </div>
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          </div>
-          <button
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors duration-200 hover:bg-blue-50 hover:text-slate-900"
-            type="button"
-            onClick={() => setAssistantOpen(false)}
-            aria-label="关闭 AI 风控助手"
-          >
-            ×
-          </button>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col gap-5 p-5">
-          <div className="risk-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-            {assistantMessages.map((message) => (
-              <div key={message.id} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
-                <div
-                  className={`max-w-[88%] whitespace-pre-wrap rounded-lg px-4 py-3 text-sm leading-7 ${
-                    message.role === "user"
-                      ? "bg-blue-600 font-semibold text-white"
-                      : "border border-blue-100 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  {message.role === "assistant" ? (
-                    message.content ? <MarkdownMessage content={message.content} /> : <LoadingDots label="正在整理回答" />
-                  ) : (
-                    message.content
-                  )}
-                </div>
-              </div>
-            ))}
-            <div ref={assistantEndRef} />
-          </div>
-
-          {assistantError && <Notice tone="red" text={assistantError} />}
-
-          <div className="flex gap-3 text-slate-500">
-            <ThumbIcon />
-            <ThumbIcon down />
-          </div>
-
-          <form onSubmit={handleAssistantSubmit} className="flex h-12 items-center gap-3 rounded-lg border border-blue-100 bg-slate-50 px-3 text-sm">
-            <input
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-slate-700 outline-none placeholder:text-slate-400"
-              placeholder="问金融、币种、风险或当前页面..."
-            />
-            <button
-              type="submit"
-              disabled={assistantLoading || !question.trim()}
-              className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white transition-colors duration-200 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              aria-label="发送问题"
-            >
-              <SendIcon />
-            </button>
-          </form>
-          <p className="text-xs text-slate-400">内容由 AI 生成，仅供参考</p>
-        </div>
-      </section>
-    </aside>
-    </>
-  );
-}
-
-function MarkdownMessage({ content }: { content: string }) {
-  const lines = content.split(/\r?\n/);
-  const elements: ReactNode[] = [];
-  let listItems: string[] = [];
-  let paragraph: string[] = [];
-
-  const flushParagraph = () => {
-    if (!paragraph.length) return;
-    const text = paragraph.join(" ");
-    elements.push(
-      <p key={`p-${elements.length}`} className="my-2 first:mt-0 last:mb-0">
-        {renderInlineMarkdown(text)}
-      </p>
-    );
-    paragraph = [];
-  };
-
-  const flushList = () => {
-    if (!listItems.length) return;
-    elements.push(
-      <ul key={`ul-${elements.length}`} className="my-2 list-disc space-y-1 pl-5">
-        {listItems.map((item, index) => (
-          <li key={`${index}-${item}`}>{renderInlineMarkdown(item)}</li>
-        ))}
-      </ul>
-    );
-    listItems = [];
-  };
-
-  lines.forEach((rawLine) => {
-    const line = rawLine.trim();
-
-    if (!line) {
-      flushParagraph();
-      flushList();
-      return;
-    }
-
-    const heading = line.match(/^(#{1,3})\s+(.+)$/);
-    if (heading) {
-      flushParagraph();
-      flushList();
-      const level = heading[1].length;
-      const className = level === 1 ? "mt-1 text-base font-bold" : "mt-2 text-sm font-bold";
-      elements.push(
-        <p key={`h-${elements.length}`} className={className}>
-          {renderInlineMarkdown(heading[2])}
-        </p>
-      );
-      return;
-    }
-
-    const unordered = line.match(/^[-*]\s+(.+)$/);
-    if (unordered) {
-      flushParagraph();
-      listItems.push(unordered[1]);
-      return;
-    }
-
-    const ordered = line.match(/^\d+\.\s+(.+)$/);
-    if (ordered) {
-      flushParagraph();
-      listItems.push(ordered[1]);
-      return;
-    }
-
-    flushList();
-    paragraph.push(line);
-  });
-
-  flushParagraph();
-  flushList();
-
-  return <div className="break-words">{elements}</div>;
-}
-
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-
-    const token = match[0];
-    if (token.startsWith("`")) {
-      nodes.push(
-        <code key={`code-${match.index}`} className="rounded bg-blue-50 px-1 py-0.5 text-[0.92em] text-blue-700">
-          {token.slice(1, -1)}
-        </code>
-      );
-    } else {
-      nodes.push(
-        <strong key={`strong-${match.index}`} className="font-bold text-slate-900">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    }
-
-    lastIndex = match.index + token.length;
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-
-  return nodes;
-}
-
 function RankingCard({
   action,
   children,
@@ -2199,7 +1889,20 @@ function NewsTable({ compact = false, items }: { compact?: boolean; items: NewsR
           {items.length ? items.map((item, index) => (
             <tr
               key={item.news_id}
+              data-ai-context={JSON.stringify({
+                type: "news",
+                page_type: compact ? "home_news_preview" : "news_ranking",
+                coin: item.coins || [],
+                news_title: item.title,
+                risk_level: item.risk_level,
+                risk_score: item.risk_score,
+                risk_type: item.risk_type,
+                published_at: item.published_at,
+                summary: item.summary,
+                evidence: item.evidence,
+              })}
               onClick={() => {
+                if (window.getSelection()?.toString().trim()) return;
                 window.location.href = withReturnTo(`/news/${encodeURIComponent(item.news_id)}`);
               }}
               className="cursor-pointer text-slate-700 transition-colors duration-200 hover:bg-blue-50/70"
@@ -2254,7 +1957,20 @@ function CoinTable({ compact = false, items }: { compact?: boolean; items: CoinR
           {items.length ? items.map((item) => (
             <tr
               key={item.symbol}
+              data-ai-context={JSON.stringify({
+                type: "coin",
+                page_type: compact ? "home_coin_preview" : "coin_ranking",
+                coin: item.symbol,
+                title: item.name,
+                news_title: item.top_news_title,
+                risk_level: item.risk_level,
+                risk_score: item.final_score,
+                risk_type: item.main_risk_type,
+                summary: item.summary,
+                related_news_count: item.news_count,
+              })}
               onClick={() => {
+                if (window.getSelection()?.toString().trim()) return;
                 window.location.href = withReturnTo(`/coins/${encodeURIComponent(item.symbol)}`);
               }}
               className="cursor-pointer text-slate-700 transition-colors duration-200 hover:bg-blue-50/70"
@@ -2312,6 +2028,7 @@ function ReportDocument({
   const report = record.report;
   const score = clampScore(report.risk_score);
   const categories = report.risk_categories?.length ? report.risk_categories : ["综合风险"];
+  const reportAssets = (report as RiskReport & { affected_assets?: string[] }).affected_assets || [];
   const evidenceItems = report.evidence?.length
     ? report.evidence
     : [{ risk_category: categories[0], evidence_text: "当前报告尚未抽取到结构化证据。", explanation: "建议补充官方公告、链上交易哈希、社群反馈截图或交易所通知。" }];
@@ -2331,7 +2048,20 @@ function ReportDocument({
   };
 
   return (
-    <article className="risk-scroll min-w-0 overflow-y-auto bg-white">
+    <article
+      className="risk-scroll min-w-0 overflow-y-auto bg-white"
+      data-ai-context={JSON.stringify({
+        type: "risk_report",
+        page_type: "reports",
+        title: record.title,
+        news_title: record.title,
+        risk_level: report.risk_level,
+        risk_score: report.risk_score,
+        risk_type: categories.join(" / "),
+        summary: report.summary,
+        coin: reportAssets,
+      })}
+    >
       <div className="border-b border-blue-100 px-5 py-5 sm:px-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -2719,6 +2449,7 @@ function getPageMeta(view: ActiveView) {
     chat: ["事件风险分析", "面向新闻 / 公告 / 链上事件的多智能体风险研判"],
     news: ["新闻风险榜", "基于新闻文本与风险规则的实时风险排行"],
     coin: ["币种风险榜", "基于新闻、公告与链上事件聚合的币种风险排行"],
+    sim: ["模拟交易盘", "基于最近 7 天 15 分钟 K 线的现货模拟回放"],
     reports: ["分析报告", "查看、管理与导出风险分析结果报告"],
     settings: ["系统设置", "Agent 运行状态与新闻更新"],
   } satisfies Record<ActiveView, [string, string]>;
@@ -2980,50 +2711,6 @@ function newsTimeValue(item: NewsRankingItem) {
   return Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
 }
 
-function shouldAttachAssistantPageContext(
-  question: string,
-  context: {
-    activeView: ActiveView;
-    latestReport: RiskReport | null;
-    topCoin: CoinRankingItem;
-    topNews: NewsRankingItem;
-  }
-) {
-  const normalized = question.toLowerCase();
-  const directPageTerms = [
-    "当前页面",
-    "这个页面",
-    "页面",
-    "这里",
-    "这个",
-    "这条",
-    "这篇",
-    "当前",
-    "上面",
-    "右侧",
-    "左侧",
-  ];
-  const pageDataTerms = [
-    "风险分",
-    "风险评分",
-    "排行榜",
-    "榜单",
-    "证据",
-    "报告",
-  ];
-  if (directPageTerms.some((term) => normalized.includes(term.toLowerCase()))) return true;
-
-  const symbols = [
-    context.topCoin.symbol,
-    context.topCoin.name,
-    ...(context.topNews.coins || []),
-  ]
-    .filter(Boolean)
-    .map((item) => String(item).toLowerCase());
-  const matchesCurrentAsset = symbols.some((symbol) => symbol && normalized.includes(symbol));
-  return matchesCurrentAsset && pageDataTerms.some((term) => normalized.includes(term.toLowerCase()));
-}
-
 function compactReportSummary(value: string) {
   const blockedPatterns = [
     /右侧已生成[^。]*。?/g,
@@ -3173,6 +2860,7 @@ function IconSvg({ children }: { children: ReactNode }) {
 function HomeIcon() { return <IconSvg><path d="M3 10.5 12 3l9 7.5" /><path d="M5 10v10h14V10" /><path d="M9 20v-6h6v6" /></IconSvg>; }
 function ChatIcon() { return <IconSvg><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6a8 8 0 1 1 18-5Z" /></IconSvg>; }
 function ChartIcon() { return <IconSvg><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 15 4-4 3 3 5-7" /></IconSvg>; }
+function TradeIcon() { return <IconSvg><path d="M4 17h16" /><path d="M7 14l3-4 3 2 4-6" /><path d="M7 7h10" /><path d="M8 21l-2-4 2-4" /><path d="M16 21l2-4-2-4" /></IconSvg>; }
 function CoinIcon() { return <IconSvg><circle cx="12" cy="12" r="8" /><path d="M9 10h6" /><path d="M9 14h6" /></IconSvg>; }
 function FileIcon() { return <IconSvg><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /><path d="M9 13h6" /><path d="M9 17h6" /></IconSvg>; }
 function GearIcon() { return <IconSvg><circle cx="12" cy="12" r="3" /><path d="M19.4 15a8 8 0 0 0 .1-2l2-1.5-2-3.4-2.4 1a8 8 0 0 0-1.7-1L15 5.5h-4l-.4 2.6a8 8 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.5a8 8 0 0 0 .1 2l-2 1.5 2 3.4 2.4-1a8 8 0 0 0 1.7 1l.4 2.6h4l.4-2.6a8 8 0 0 0 1.7-1l2.4 1 2-3.4z" /></IconSvg>; }
@@ -3183,7 +2871,6 @@ function SmileIcon() { return <IconSvg><circle cx="12" cy="12" r="9" /><path d="
 function TrendIcon() { return <IconSvg><path d="m4 16 5-5 4 4 7-8" /><path d="M14 7h6v6" /></IconSvg>; }
 function SendIcon() { return <IconSvg><path d="M22 2 11 13" /><path d="m22 2-7 20-4-9-9-4z" /></IconSvg>; }
 function BotIcon() { return <IconSvg><rect x="5" y="8" width="14" height="11" rx="4" /><path d="M12 4v4" /><path d="M9 13h.01" /><path d="M15 13h.01" /><path d="M10 17h4" /></IconSvg>; }
-function ThumbIcon({ down = false }: { down?: boolean }) { return <IconSvg><path d={down ? "M7 10v10H4V10z" : "M7 14V4H4v10z"} /><path d={down ? "M7 18h9l-1 4 5-6V7a2 2 0 0 0-2-2H9z" : "M7 6h9l-1-4 5 6v9a2 2 0 0 1-2 2H9z"} /></IconSvg>; }
 function UsersIcon() { return <IconSvg><path d="M16 21v-2a4 4 0 0 0-8 0v2" /><circle cx="12" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.8" /><path d="M16 3.1a4 4 0 0 1 0 7.8" /></IconSvg>; }
 function BulbIcon() { return <IconSvg><path d="M9 18h6" /><path d="M10 22h4" /><path d="M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4Z" /></IconSvg>; }
 function PlusIcon() { return <IconSvg><path d="M12 5v14" /><path d="M5 12h14" /></IconSvg>; }
@@ -3194,3 +2881,5 @@ function ChevronDownIcon() { return <IconSvg><path d="m6 9 6 6 6-6" /></IconSvg>
 function ChevronUpIcon() { return <IconSvg><path d="m18 15-6-6-6 6" /></IconSvg>; }
 function TrashIcon() { return <IconSvg><path d="M4 7h16" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M6 7l1 14h10l1-14" /><path d="M9 7V4h6v3" /></IconSvg>; }
 function RefreshIcon() { return <IconSvg><path d="M20 12a8 8 0 1 1-2.3-5.7" /><path d="M20 4v6h-6" /></IconSvg>; }
+
+

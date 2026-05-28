@@ -1,5 +1,56 @@
 # CryptoRisk Agent
 
+## Simulation Trading MVP
+
+The project includes a paper-trading simulator at `/sim`.
+
+### Download Klines
+
+From the repository root:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\download_sim_klines.py
+```
+
+The script downloads recent 7-day, 15-minute Binance Spot klines for:
+
+```text
+BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT, DOGEUSDT, ADAUSDT, AVAXUSDT, LINKUSDT, TRXUSDT
+```
+
+Files are saved under:
+
+```text
+data/sim/klines/{SYMBOL}.json
+```
+
+If Binance is unreachable, the script writes deterministic mock klines for that symbol so the simulator can still run.
+
+### Start
+
+Backend:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:3000/sim
+```
+
+The simulator starts with 10000 USDT, uses spot-only market buy/sell orders, charges a 0.1% fee, replays candles by `current_index`, and keeps state in backend memory.
+
 CryptoRisk Agent 是一个面向加密货币场景的金融风控 Multi-Agent 系统。系统通过聊天式交互和风险看板，对新闻、公告、项目事件、交易所异常、链上安全事件等信息进行风险识别、风险分类、风险评分、证据抽取、影响分析和处置建议生成，帮助用户快速判断事件风险等级与后续处理优先级。
 
 > 本项目输出用于风险研判与安全分析辅助，不构成投资建议。

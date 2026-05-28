@@ -103,7 +103,21 @@ export default function NewsDetailPage({
         )}
 
         {item && !loading && (
-          <article className="space-y-5">
+          <article
+            className="space-y-5"
+            data-ai-context={JSON.stringify({
+              type: "news",
+              page_type: "news_detail",
+              coin: item.coins || [],
+              news_title: item.title,
+              risk_level: item.risk_level,
+              risk_score: item.risk_score,
+              risk_type: item.risk_type,
+              published_at: item.published_at,
+              summary: item.summary,
+              evidence: item.evidence,
+            })}
+          >
             <section className="risk-card rounded-lg p-5 sm:p-7">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">

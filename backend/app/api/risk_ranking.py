@@ -1,8 +1,10 @@
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from threading import Lock, Thread
 from uuid import uuid4
 
+import pandas as pd
+import requests
 from fastapi import APIRouter, HTTPException, Query
 
 from app.agents.ranking_agent.graph import run_ranking_agent
@@ -17,6 +19,100 @@ _update_lock = Lock()
 _jobs_lock = Lock()
 _scored_write_lock = Lock()
 _update_jobs: dict[str, dict[str, object]] = {}
+
+BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
+DEFAULT_MARKET_INTERVAL = "15m"
+DEFAULT_MARKET_LOOKBACK_DAYS = 7
+
+COINS = {
+    "BTCUSDT": {"name": "Bitcoin", "symbol": "BTC", "type": "大盘基准"},
+    "ETHUSDT": {"name": "Ethereum", "symbol": "ETH", "type": "智能合约/DeFi"},
+    "BNBUSDT": {"name": "BNB", "symbol": "BNB", "type": "交易所生态"},
+    "SOLUSDT": {"name": "Solana", "symbol": "SOL", "type": "高性能公链"},
+    "XRPUSDT": {"name": "XRP", "symbol": "XRP", "type": "监管/支付"},
+    "DOGEUSDT": {"name": "Dogecoin", "symbol": "DOGE", "type": "Meme/情绪盘"},
+    "ADAUSDT": {"name": "Cardano", "symbol": "ADA", "type": "公链/治理"},
+    "AVAXUSDT": {"name": "Avalanche", "symbol": "AVAX", "type": "公链/DeFi"},
+    "LINKUSDT": {"name": "Chainlink", "symbol": "LINK", "type": "预言机/基础设施"},
+    "SUIUSDT": {"name": "Sui", "symbol": "SUI", "type": "新公链/高波动"},
+}
+
+KLINE_COLUMNS = [
+    "open_time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "close_time",
+    "quote_volume",
+    "trades",
+    "taker_buy_base",
+    "taker_buy_quote",
+    "ignore",
+]
+
+
+def _normalize_market_symbol(symbol: str) -> str:
+    normalized = symbol.strip().upper()
+    if not normalized:
+        raise HTTPException(status_code=400, detail="Symbol is required")
+    if normalized in COINS:
+        return normalized
+    if not normalized.endswith("USDT") and f"{normalized}USDT" in COINS:
+        return f"{normalized}USDT"
+    raise HTTPException(status_code=404, detail=f"Unsupported symbol: {symbol}")
+
+
+def _validate_market_interval(interval: str) -> str:
+    normalized = interval.strip()
+    supported_intervals = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"}
+    if normalized not in supported_intervals:
+        raise HTTPException(status_code=400, detail=f"Unsupported interval: {interval}")
+    return normalized
+
+
+def get_binance_klines_7d(symbol: str = "BTCUSDT", interval: str = DEFAULT_MARKET_INTERVAL) -> pd.DataFrame:
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=DEFAULT_MARKET_LOOKBACK_DAYS)
+    params = {
+        "symbol": symbol,
+        "interval": interval,
+        "startTime": int(start.timestamp() * 1000),
+        "endTime": int(end.timestamp() * 1000),
+        "limit": 1000,
+    }
+
+    try:
+        resp = requests.get(BINANCE_KLINES_URL, params=params, timeout=10)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Binance klines request failed: {exc}") from exc
+
+    df = pd.DataFrame(resp.json(), columns=KLINE_COLUMNS)
+    if df.empty:
+        return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume", "quote_volume", "trades"])
+
+    df["time"] = pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for col in ["open", "high", "low", "close", "volume", "quote_volume"]:
+        df[col] = df[col].astype(float)
+    df["trades"] = df["trades"].astype(int)
+
+    return df[["time", "open", "high", "low", "close", "volume", "quote_volume", "trades"]]
+
+
+def _market_history(symbol: str, interval: str) -> dict[str, object]:
+    normalized_symbol = _normalize_market_symbol(symbol)
+    normalized_interval = _validate_market_interval(interval)
+    df = get_binance_klines_7d(normalized_symbol, normalized_interval)
+    return {
+        "symbol": normalized_symbol,
+        "coin": COINS[normalized_symbol],
+        "interval": normalized_interval,
+        "lookback_days": DEFAULT_MARKET_LOOKBACK_DAYS,
+        "count": len(df),
+        "items": df.to_dict(orient="records"),
+    }
 
 
 def _now_text() -> str:
@@ -458,6 +554,35 @@ def coin_ranking(
     limit: int = Query(default=10, ge=0, le=5000),
 ):
     return _coins(date, limit)
+
+
+@router.get("/market/klines")
+def market_klines(
+    interval: str = Query(default=DEFAULT_MARKET_INTERVAL),
+):
+    normalized_interval = _validate_market_interval(interval)
+    histories = [_market_history(symbol, normalized_interval) for symbol in COINS]
+    return {
+        "status": "success",
+        "source": "binance",
+        "interval": normalized_interval,
+        "lookback_days": DEFAULT_MARKET_LOOKBACK_DAYS,
+        "symbols": list(COINS.keys()),
+        "items": histories,
+    }
+
+
+@router.get("/market/klines/{symbol}")
+def market_klines_detail(
+    symbol: str,
+    interval: str = Query(default=DEFAULT_MARKET_INTERVAL),
+):
+    history = _market_history(symbol, interval)
+    return {
+        "status": "success",
+        "source": "binance",
+        **history,
+    }
 
 
 @router.get("/coins/{symbol}")

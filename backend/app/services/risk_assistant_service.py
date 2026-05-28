@@ -7,7 +7,7 @@ from app.llm import call_llm_text, stream_llm_text
 
 
 RISK_ASSISTANT_SKILL = """
-你是 CryptoRisk 的 AI 金融风控助手。你需要充分利用 DeepSeek 的通用金融知识、推理能力和中文表达能力，回答用户关于金融、加密资产和风险管理的各类问题。
+你是 CryptoRisk 的 AI 金融风控助手。你需要充分利用通用金融知识、加密资产知识和推理能力，回答用户关于金融、加密资产和风险管理的问题。
 
 你可以回答：
 1. 金融基础问题：利率、汇率、通胀、流动性、杠杆、清算、波动率、信用风险、市场风险、操作风险等。
@@ -18,13 +18,9 @@ RISK_ASSISTANT_SKILL = """
 回答边界：
 1. 可以做风险解释、知识科普、情景分析和核验清单。
 2. 不提供买入、卖出、做多、做空、价格点位、收益承诺等投资建议。
-3. 用户问题永远优先于页面上下文。不要因为上下文里出现 ETH、某条新闻或某个榜单，就把用户的问题自动改写成当前页面问题。
-4. 当前页面上下文只是辅助材料，只有在用户明确询问“当前页面、这个币、这条新闻、风险分、排行榜、证据、报告”等内容，或用户问题里的资产/事件与上下文明确匹配时，才引用上下文。
-5. 如果用户问的是一般金融问题、宏观问题、BTC/ETH/DeFi 等独立问题，要直接使用你的金融知识回答，不要强行说“当前页面显示的是某某”。
-6. 如果用户声称自己是某个公众人物，不要顺着身份扮演或奉承；直接按普通用户问题回答。
-7. 不编造实时价格、实时新闻和当前页面没有提供的事实；如果需要实时数据但上下文没有提供，要说明需要进一步查询。
-8. 信息不足时，直接说“不足以判断”，并给出 2-4 个下一步核验点。
-9. 高风险问题要优先提示风险来源和不确定性，不要把推测说成事实。
+3. 用户问题永远优先于页面上下文。只有当用户问题与页面上下文直接相关时，才结合上下文。
+4. 不编造实时价格、实时新闻和当前页面没有提供的事实。
+5. 信息不足时，直接说明“不足以判断”，并给出 2-4 个下一步核验点。
 
 回答风格：
 - 使用中文，直接、专业、短句优先。
@@ -34,21 +30,59 @@ RISK_ASSISTANT_SKILL = """
 """.strip()
 
 
-def build_risk_assistant_prompt(question: str, context: dict[str, object] | None = None) -> str:
+def build_risk_assistant_prompt(
+    question: str,
+    context: dict[str, object] | None = None,
+    selected_text: str | None = None,
+    user_question: str | None = None,
+) -> str:
     compact_context = json.dumps(context or {}, ensure_ascii=False, indent=2)
-    return f"""
+    clean_question = (user_question or question or "").strip()
+    clean_selected_text = (selected_text or "").strip()
+
+    if clean_selected_text:
+        return f"""
+用户引用的选中内容：
+{clean_selected_text}
+
 用户问题：
-{question}
+{clean_question or "请解释这段内容"}
 
 当前页面上下文：
 {compact_context}
 
-请根据你的金融风控助手能力回答。先理解用户问题本身，优先使用 DeepSeek 的金融知识和推理能力；只有当用户问题与页面上下文直接相关时，才结合上下文。不要输出 Markdown 表格，不要给交易方向建议。
+请优先围绕“用户引用的选中内容”回答：
+1. 先解释这段话在说什么；
+2. 判断它可能涉及哪些加密货币风险；
+3. 说明它可能影响哪些币种或市场主体；
+4. 给出普通用户能理解的风险提醒。
+
+不要预测一定涨跌，不要诱导用户投资，不要把页面上下文里没有的内容说成事实。
+""".strip()
+
+    return f"""
+用户问题：
+{clean_question}
+
+当前页面上下文：
+{compact_context}
+
+请根据你的金融风控助手能力回答。先理解用户问题本身，优先使用金融和加密资产知识；只有当用户问题与页面上下文直接相关时，才结合上下文。不要输出 Markdown 表格，不要给交易方向建议。
 """.strip()
 
 
-def answer_risk_assistant(question: str, context: dict[str, object] | None = None) -> str:
-    prompt = build_risk_assistant_prompt(question, context)
+def answer_risk_assistant(
+    question: str,
+    context: dict[str, object] | None = None,
+    selected_text: str | None = None,
+    user_question: str | None = None,
+) -> str:
+    prompt = build_risk_assistant_prompt(
+        question,
+        context,
+        selected_text=selected_text,
+        user_question=user_question,
+    )
 
     answer = call_llm_text(
         prompt=prompt,
@@ -67,8 +101,15 @@ def answer_risk_assistant(question: str, context: dict[str, object] | None = Non
 async def stream_risk_assistant_answer(
     question: str,
     context: dict[str, object] | None = None,
+    selected_text: str | None = None,
+    user_question: str | None = None,
 ) -> AsyncIterator[str]:
-    prompt = build_risk_assistant_prompt(question, context)
+    prompt = build_risk_assistant_prompt(
+        question,
+        context,
+        selected_text=selected_text,
+        user_question=user_question,
+    )
 
     async for chunk in stream_llm_text(
         prompt=prompt,

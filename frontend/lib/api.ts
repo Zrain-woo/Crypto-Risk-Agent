@@ -309,14 +309,23 @@ export function fetchCurrentNewsUpdateJob() {
 export async function streamRiskAssistant(
   question: string,
   context: Record<string, unknown>,
-  onChunk: (chunk: string) => void
+  onChunk: (chunk: string) => void,
+  options?: {
+    selectedText?: string;
+    userQuestion?: string;
+  }
 ) {
   const response = await fetch(`${API_BASE_URL}/api/risk-assistant/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ question, context }),
+    body: JSON.stringify({
+      question,
+      context,
+      selected_text: options?.selectedText,
+      user_question: options?.userQuestion,
+    }),
   });
 
   if (!response.ok) {
@@ -445,4 +454,143 @@ export function readCachedCoinDetail(symbol: string, date?: string) {
     `/api/rankings/coins?${rankingParams.toString()}`
   );
   return ranking?.items.find((item) => item.symbol.toUpperCase() === normalizedSymbol) || null;
+}
+
+export type SimSymbol = {
+  symbol: string;
+  base_symbol: string;
+  name: string;
+};
+
+export type SimPosition = {
+  symbol: string;
+  quantity: number;
+  avg_cost: number;
+  current_price: number;
+  market_value: number;
+  pnl: number;
+  pnl_rate: number;
+};
+
+export type SimTrade = {
+  time: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  price: number;
+  quantity: number;
+  amount_usdt: number;
+  fee: number;
+};
+
+export type SimRiskEvent = {
+  id: string;
+  time: string;
+  title: string;
+  summary: string;
+  risk_score: number;
+  risk_level: string;
+  risk_type: string;
+  affected_symbols: string[];
+  affected_assets: string[];
+  related_symbols?: string[];
+  related_symbol_details?: Array<{
+    symbol: string;
+    asset: string;
+    name: string;
+    matched_keywords: string;
+  }>;
+  evidence: string;
+  source_url?: string;
+  analysis?: Record<string, unknown>;
+  candle_index?: number;
+};
+
+export type SimState = {
+  current_index: number;
+  max_index: number;
+  start_time: string;
+  end_time: string;
+  sim_time: string;
+  cash: number;
+  positions: SimPosition[];
+  prices: Record<string, number>;
+  total_asset: number;
+  return_rate: number;
+  trade_history: SimTrade[];
+  risk_events: SimRiskEvent[];
+};
+
+export type SimCandle = {
+  openTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  closeTime: number;
+  time: string;
+};
+
+type SimEnvelope<T> = {
+  status: string;
+  data: T;
+};
+
+export function fetchSimSymbols() {
+  return requestJson<{ status: string; items: SimSymbol[] }>("/api/sim/symbols");
+}
+
+export async function fetchSimState() {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/state");
+  return response.data;
+}
+
+export async function resetSim() {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/reset", {
+    method: "POST",
+  });
+  return response.data;
+}
+
+export async function nextSimStep() {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/next", {
+    method: "POST",
+  });
+  return response.data;
+}
+
+export async function jumpSim(target: { index?: number; target_time?: string }) {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/jump", {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
+  return response.data;
+}
+
+export async function buySim(symbol: string, amountUsdt: number) {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/buy", {
+    method: "POST",
+    body: JSON.stringify({ symbol, amount_usdt: amountUsdt }),
+  });
+  return response.data;
+}
+
+export async function sellSim(symbol: string, quantity: number | "ALL") {
+  const response = await requestJson<SimEnvelope<SimState>>("/api/sim/sell", {
+    method: "POST",
+    body: JSON.stringify({ symbol, quantity }),
+  });
+  return response.data;
+}
+
+export function fetchSimCandles(symbol: string) {
+  return requestJson<{ status: string; symbol: string; items: SimCandle[] }>(
+    `/api/sim/candles?symbol=${encodeURIComponent(symbol)}`
+  );
+}
+
+export function fetchSimEvents(symbol: string) {
+  return requestJson<{ status: string; symbol: string; items: SimRiskEvent[] }>(
+    `/api/sim/events?symbol=${encodeURIComponent(symbol)}`
+  );
 }
